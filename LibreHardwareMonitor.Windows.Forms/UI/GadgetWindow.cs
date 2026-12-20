@@ -334,8 +334,6 @@ public sealed class GadgetWindow : NativeWindow, IDisposable
             exStyle &= ~WS_EX_TRANSPARENT;
 
         NativeMethods.SetWindowLong(Handle, GWL_EXSTYLE, exStyle);
-        NativeMethods.SetWindowPos(Handle, IntPtr.Zero, 0, 0, 0, 0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSENDCHANGING | SWP_FRAMECHANGED);
     }
 
     public bool AlwaysOnTop
