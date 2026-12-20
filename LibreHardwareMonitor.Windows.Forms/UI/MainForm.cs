@@ -71,6 +71,8 @@ public sealed partial class MainForm : Form
     private bool _switchingHardwareDriver;
     private bool _closeAfterDriverSwitch;
     private bool _closing;
+    private bool _savingConfiguration;
+    private readonly System.Windows.Forms.Timer _autoSaveTimer = new() { Interval = 1000 };
     private Form _plotForm;
     private UserRadioGroup _plotLocation;
     private UserRadioGroup _splitPanelScalingSetting;
@@ -1210,47 +1212,61 @@ public sealed partial class MainForm : Form
             backgroundUpdater.RunWorkerAsync();
     }
 
-    private void SaveConfiguration()
+    private void SaveConfiguration(bool silent = false)
     {
         if (_plotPanel == null || _settings == null)
             return;
 
-        _plotPanel.SetCurrentSettings();
-
-        foreach (TreeColumn column in treeView.Columns)
-            _settings.SetValue("treeView.Columns." + column.Header + ".Width", column.Width);
-
-        _settings.SetValue("listenerIp", Server.ListenerIp);
-        _settings.SetValue("listenerPort", Server.ListenerPort);
-        _settings.SetValue("authenticationEnabled", Server.AuthEnabled);
-        _settings.SetValue("authenticationUserName", Server.UserName);
-        _settings.SetValue("authenticationPassword", Server.PasswordSHA256);
-
-        string fileName = Path.ChangeExtension(Application.ExecutablePath, ".config");
-
+        _savingConfiguration = true;
         try
         {
-            _settings.Save(fileName);
+            _plotPanel.SetCurrentSettings();
+
+            foreach (TreeColumn column in treeView.Columns)
+                _settings.SetValue("treeView.Columns." + column.Header + ".Width", column.Width);
+
+            _settings.SetValue("listenerIp", Server.ListenerIp);
+            _settings.SetValue("listenerPort", Server.ListenerPort);
+            _settings.SetValue("authenticationEnabled", Server.AuthEnabled);
+            _settings.SetValue("authenticationUserName", Server.UserName);
+            _settings.SetValue("authenticationPassword", Server.PasswordSHA256);
+
+            string fileName = Path.ChangeExtension(Application.ExecutablePath, ".config");
+
+            try
+            {
+                _settings.Save(fileName);
+            }
+            catch (UnauthorizedAccessException)
+            {
+                if (!silent)
+                {
+                    MessageBox.Show("Access to the path '" +
+                                    fileName +
+                                    "' is denied. " +
+                                    "The current settings could not be saved.",
+                                    "Error",
+                                    MessageBoxButtons.OK,
+                                    MessageBoxIcon.Error);
+                }
+            }
+            catch (IOException)
+            {
+                if (!silent)
+                {
+                    MessageBox.Show("The path '" +
+                                    fileName +
+                                    "' is not writeable. " +
+                                    "The current settings could not be saved.",
+                                    "Error",
+                                    MessageBoxButtons.OK,
+                                    MessageBoxIcon.Error);
+                }
+            }
         }
-        catch (UnauthorizedAccessException)
+        finally
         {
-            MessageBox.Show("Access to the path '" +
-                            fileName +
-                            "' is denied. " +
-                            "The current settings could not be saved.",
-                            "Error",
-                            MessageBoxButtons.OK,
-                            MessageBoxIcon.Error);
-        }
-        catch (IOException)
-        {
-            MessageBox.Show("The path '" +
-                            fileName +
-                            "' is not writeable. " +
-                            "The current settings could not be saved.",
-                            "Error",
-                            MessageBoxButtons.OK,
-                            MessageBoxIcon.Error);
+            _savingConfiguration = false;
         }
     }
 
@@ -1279,6 +1295,37 @@ public sealed partial class MainForm : Form
         Bounds = newBounds;
 
         RestoreCollapsedNodeState(treeView.Root);
+
+        _autoSaveTimer.Tick += delegate
+        {
+            _autoSaveTimer.Stop();
+            if (!_closing && !_switchingHardwareDriver)
+                SaveConfiguration(silent: true);
+        };
+        _settings.Changed += delegate
+        {
+            if (_savingConfiguration || _closing || _switchingHardwareDriver)
+                return;
+
+            if (IsHandleCreated && !IsDisposed)
+            {
+                try
+                {
+                    BeginInvoke(new Action(() =>
+                    {
+                        if (!_closing && !_switchingHardwareDriver && !_savingConfiguration)
+                        {
+                            _autoSaveTimer.Stop();
+                            _autoSaveTimer.Start();
+                        }
+                    }));
+                }
+                catch (InvalidOperationException)
+                {
+                    // Handle disposed while closing.
+                }
+            }
+        };
 
         FormClosed += MainForm_FormClosed;
     }
@@ -1320,6 +1367,7 @@ public sealed partial class MainForm : Form
 
         Visible = false;
         _systemTray.IsMainIconEnabled = false;
+        _autoSaveTimer.Stop();
         timer.Enabled = false;
         _computer.Close();
         SaveConfiguration();
@@ -1327,6 +1375,7 @@ public sealed partial class MainForm : Form
             Server.Quit();
 
         _systemTray.Dispose();
+        _autoSaveTimer.Dispose();
         timer.Dispose();
         backgroundUpdater.Dispose();
 

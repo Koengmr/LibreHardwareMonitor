@@ -4,6 +4,7 @@
 // Partial Copyright (C) Michael Möller <mmoeller@openhardwaremonitor.org> and Contributors.
 // All Rights Reserved.
 
+using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
@@ -16,7 +17,10 @@ namespace LibreHardwareMonitor.Windows.Forms.Utilities;
 
 public class PersistentSettings : ISettings
 {
+    private readonly object _syncRoot = new();
     private readonly IDictionary<string, string> _settings = new Dictionary<string, string>();
+
+    public event EventHandler Changed;
 
     public void Load(string fileName)
     {
@@ -81,7 +85,13 @@ public class PersistentSettings : ISettings
         doc.AppendChild(configuration);
         XmlElement appSettings = doc.CreateElement("appSettings");
         configuration.AppendChild(appSettings);
-        foreach (KeyValuePair<string, string> keyValuePair in _settings)
+        List<KeyValuePair<string, string>> snapshot;
+        lock (_syncRoot)
+        {
+            snapshot = new List<KeyValuePair<string, string>>(_settings);
+        }
+
+        foreach (KeyValuePair<string, string> keyValuePair in snapshot)
         {
             XmlElement add = doc.CreateElement("add");
             add.SetAttribute("key", keyValuePair.Key);
@@ -128,40 +138,77 @@ public class PersistentSettings : ISettings
 
     public bool Contains(string name)
     {
-        return _settings.ContainsKey(name);
+        lock (_syncRoot)
+        {
+            return _settings.ContainsKey(name);
+        }
+    }
+
+    private void SetStringValue(string name, string value)
+    {
+        bool changed;
+        lock (_syncRoot)
+        {
+            if (_settings.TryGetValue(name, out string existing) && existing == value)
+            {
+                changed = false;
+            }
+            else
+            {
+                _settings[name] = value;
+                changed = true;
+            }
+        }
+
+        if (changed)
+            Changed?.Invoke(this, EventArgs.Empty);
     }
 
     public void SetValue(string name, string value)
     {
-        _settings[name] = value;
+        SetStringValue(name, value);
     }
 
     public string GetValue(string name, string value)
     {
-        if (_settings.TryGetValue(name, out string result))
-            return result;
-
+        lock (_syncRoot)
+        {
+            if (_settings.TryGetValue(name, out string result))
+                return result;
+        }
 
         return value;
     }
 
     public void Remove(string name)
     {
-        _settings.Remove(name);
+        bool removed;
+        lock (_syncRoot)
+        {
+            removed = _settings.Remove(name);
+        }
+
+        if (removed)
+            Changed?.Invoke(this, EventArgs.Empty);
     }
 
     public void SetValue(string name, int value)
     {
-        _settings[name] = value.ToString();
+        SetStringValue(name, value.ToString());
     }
 
     public int GetValue(string name, int value)
     {
-        if (_settings.TryGetValue(name, out string str))
+        string str;
+        lock (_syncRoot)
+        {
+            _settings.TryGetValue(name, out str);
+        }
+
+        if (str != null)
         {
             if (int.TryParse(str, out int parsedValue))
                 return parsedValue;
-
 
             return value;
         }
@@ -171,24 +218,35 @@ public class PersistentSettings : ISettings
 
     public void SetValue(string name, float value)
     {
-        _settings[name] = value.ToString(CultureInfo.InvariantCulture);
+        SetStringValue(name, value.ToString(CultureInfo.InvariantCulture));
     }
 
     public float GetValue(string name, float value)
     {
-        if (_settings.TryGetValue(name, out string str))
+        string str;
+        lock (_syncRoot)
+        {
+            _settings.TryGetValue(name, out str);
+        }
+
+        if (str != null)
         {
             if (float.TryParse(str, NumberStyles.Float, CultureInfo.InvariantCulture, out float parsedValue))
                 return parsedValue;
         }
 
         return value;
-
     }
 
     public double GetValue(string name, double value)
     {
-        if (_settings.TryGetValue(name, out string str))
+        string str;
+        lock (_syncRoot)
+        {
+            _settings.TryGetValue(name, out str);
+        }
+
+        if (str != null)
         {
             if (double.TryParse(str, NumberStyles.Float, CultureInfo.InvariantCulture, out double parsedValue))
                 return parsedValue;
@@ -196,15 +254,21 @@ public class PersistentSettings : ISettings
 
         return value;
     }
-        
+
     public void SetValue(string name, bool value)
     {
-        _settings[name] = value ? "true" : "false";
+        SetStringValue(name, value ? "true" : "false");
     }
 
     public bool GetValue(string name, bool value)
     {
-        if (_settings.TryGetValue(name, out string str))
+        string str;
+        lock (_syncRoot)
+        {
+            _settings.TryGetValue(name, out str);
+        }
+
+        if (str != null)
         {
             return str == "true";
         }
@@ -214,12 +278,18 @@ public class PersistentSettings : ISettings
 
     public void SetValue(string name, Color color)
     {
-        _settings[name] = color.ToArgb().ToString("X8");
+        SetStringValue(name, color.ToArgb().ToString("X8"));
     }
 
     public Color GetValue(string name, Color value)
     {
-        if (_settings.TryGetValue(name, out string str))
+        string str;
+        lock (_syncRoot)
+        {
+            _settings.TryGetValue(name, out str);
+        }
+
+        if (str != null)
         {
             if (int.TryParse(str, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int parsedValue))
                 return Color.FromArgb(parsedValue);
