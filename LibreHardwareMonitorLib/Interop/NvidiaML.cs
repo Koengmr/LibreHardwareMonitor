@@ -6,6 +6,7 @@
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using Windows.Win32;
 
 namespace LibreHardwareMonitor.Interop;
@@ -19,13 +20,36 @@ internal static class NvidiaML
 
     private static FreeLibrarySafeHandle _windowsDll;
 
+    private static WindowsNvmlGetCountDelegate _windowsNvmlDeviceGetCount;
     private static WindowsNvmlGetHandleDelegate _windowsNvmlDeviceGetHandleByIndex;
     private static WindowsNvmlGetHandleByPciBusIdDelegate _windowsNvmlDeviceGetHandleByPciBusId;
+    private static WindowsNvmlDeviceGetNameDelegate _windowsNvmlDeviceGetName;
+    private static WindowsNvmlDeviceGetTemperatureDelegate _windowsNvmlDeviceGetTemperature;
+    private static WindowsNvmlDeviceGetFieldValuesDelegate _windowsNvmlDeviceGetFieldValues;
+    private static WindowsNvmlDeviceGetClockInfoDelegate _windowsNvmlDeviceGetClockInfo;
+    private static WindowsNvmlDeviceGetUtilizationRatesDelegate _windowsNvmlDeviceGetUtilizationRates;
+    private static WindowsNvmlDeviceGetMemoryInfoDelegate _windowsNvmlDeviceGetMemoryInfo;
+    private static WindowsNvmlDeviceGetFanSpeedDelegate _windowsNvmlDeviceGetFanSpeed;
     private static WindowsNvmlDeviceGetPcieThroughputDelegate _windowsNvmlDeviceGetPcieThroughputDelegate;
     private static WindowsNvmlDeviceGetPciInfo _windowsNvmlDeviceGetPciInfo;
     private static WindowsNvmlGetPowerUsageDelegate _windowsNvmlDeviceGetPowerUsage;
     private static WindowsNvmlDelegate _windowsNvmlInit;
     private static WindowsNvmlDelegate _windowsNvmlShutdown;
+
+    public const uint NvmlFieldIdMemoryTemperature = 82;
+
+    public enum NvmlClockType
+    {
+        Graphics = 0,
+        Sm = 1,
+        Mem = 2,
+        Video = 3
+    }
+
+    public enum NvmlTemperatureSensor
+    {
+        Gpu = 0
+    }
 
     public enum NvmlPcieUtilCounter
     {
@@ -259,6 +283,33 @@ internal static class NvidiaML
         else
             return false;
 
+        // Optional delegates used for NVML-only GPUs (e.g. TCC compute cards)
+        IntPtr nvmlGetCount = PInvoke.GetProcAddress(_windowsDll, "nvmlDeviceGetCount_v2");
+        if (nvmlGetCount == IntPtr.Zero)
+            nvmlGetCount = PInvoke.GetProcAddress(_windowsDll, "nvmlDeviceGetCount");
+        _windowsNvmlDeviceGetCount = nvmlGetCount != IntPtr.Zero ? Marshal.GetDelegateForFunctionPointer<WindowsNvmlGetCountDelegate>(nvmlGetCount) : null;
+
+        IntPtr nvmlGetName = PInvoke.GetProcAddress(_windowsDll, "nvmlDeviceGetName");
+        _windowsNvmlDeviceGetName = nvmlGetName != IntPtr.Zero ? Marshal.GetDelegateForFunctionPointer<WindowsNvmlDeviceGetNameDelegate>(nvmlGetName) : null;
+
+        IntPtr nvmlGetTemp = PInvoke.GetProcAddress(_windowsDll, "nvmlDeviceGetTemperature");
+        _windowsNvmlDeviceGetTemperature = nvmlGetTemp != IntPtr.Zero ? Marshal.GetDelegateForFunctionPointer<WindowsNvmlDeviceGetTemperatureDelegate>(nvmlGetTemp) : null;
+
+        IntPtr nvmlGetFieldValues = PInvoke.GetProcAddress(_windowsDll, "nvmlDeviceGetFieldValues");
+        _windowsNvmlDeviceGetFieldValues = nvmlGetFieldValues != IntPtr.Zero ? Marshal.GetDelegateForFunctionPointer<WindowsNvmlDeviceGetFieldValuesDelegate>(nvmlGetFieldValues) : null;
+
+        IntPtr nvmlGetClockInfo = PInvoke.GetProcAddress(_windowsDll, "nvmlDeviceGetClockInfo");
+        _windowsNvmlDeviceGetClockInfo = nvmlGetClockInfo != IntPtr.Zero ? Marshal.GetDelegateForFunctionPointer<WindowsNvmlDeviceGetClockInfoDelegate>(nvmlGetClockInfo) : null;
+
+        IntPtr nvmlGetUtilization = PInvoke.GetProcAddress(_windowsDll, "nvmlDeviceGetUtilizationRates");
+        _windowsNvmlDeviceGetUtilizationRates = nvmlGetUtilization != IntPtr.Zero ? Marshal.GetDelegateForFunctionPointer<WindowsNvmlDeviceGetUtilizationRatesDelegate>(nvmlGetUtilization) : null;
+
+        IntPtr nvmlGetMemoryInfo = PInvoke.GetProcAddress(_windowsDll, "nvmlDeviceGetMemoryInfo");
+        _windowsNvmlDeviceGetMemoryInfo = nvmlGetMemoryInfo != IntPtr.Zero ? Marshal.GetDelegateForFunctionPointer<WindowsNvmlDeviceGetMemoryInfoDelegate>(nvmlGetMemoryInfo) : null;
+
+        IntPtr nvmlGetFanSpeed = PInvoke.GetProcAddress(_windowsDll, "nvmlDeviceGetFanSpeed");
+        _windowsNvmlDeviceGetFanSpeed = nvmlGetFanSpeed != IntPtr.Zero ? Marshal.GetDelegateForFunctionPointer<WindowsNvmlDeviceGetFanSpeedDelegate>(nvmlGetFanSpeed) : null;
+
         return true;
     }
 
@@ -413,6 +464,226 @@ internal static class NvidiaML
         return null;
     }
 
+    public static uint? NvmlDeviceGetCount()
+    {
+        if (IsAvailable)
+        {
+            if (Software.OperatingSystem.IsUnix)
+            {
+                try
+                {
+                    if (nvmlDeviceGetCount(out uint count) == NvmlReturn.Success)
+                        return count;
+                }
+                catch { }
+            }
+            else if (_windowsNvmlDeviceGetCount != null)
+            {
+                try
+                {
+                    if (_windowsNvmlDeviceGetCount(out uint count) == NvmlReturn.Success)
+                        return count;
+                }
+                catch { }
+            }
+        }
+
+        return null;
+    }
+
+    public static string NvmlDeviceGetName(NvmlDevice nvmlDevice)
+    {
+        if (IsAvailable)
+        {
+            StringBuilder name = new(96);
+            if (Software.OperatingSystem.IsUnix)
+            {
+                try
+                {
+                    if (nvmlDeviceGetName(nvmlDevice, name, (uint)name.Capacity) == NvmlReturn.Success)
+                        return name.ToString();
+                }
+                catch { }
+            }
+            else if (_windowsNvmlDeviceGetName != null)
+            {
+                try
+                {
+                    if (_windowsNvmlDeviceGetName(nvmlDevice, name, (uint)name.Capacity) == NvmlReturn.Success)
+                        return name.ToString();
+                }
+                catch { }
+            }
+        }
+
+        return null;
+    }
+
+    public static uint? NvmlDeviceGetTemperature(NvmlDevice nvmlDevice, NvmlTemperatureSensor sensor)
+    {
+        if (IsAvailable)
+        {
+            if (Software.OperatingSystem.IsUnix)
+            {
+                try
+                {
+                    if (nvmlDeviceGetTemperature(nvmlDevice, sensor, out uint temp) == NvmlReturn.Success)
+                        return temp;
+                }
+                catch { }
+            }
+            else if (_windowsNvmlDeviceGetTemperature != null)
+            {
+                try
+                {
+                    if (_windowsNvmlDeviceGetTemperature(nvmlDevice, sensor, out uint temp) == NvmlReturn.Success)
+                        return temp;
+                }
+                catch { }
+            }
+        }
+
+        return null;
+    }
+
+    public static uint? NvmlDeviceGetMemoryTemperature(NvmlDevice nvmlDevice)
+    {
+        if (IsAvailable)
+        {
+            NvmlFieldValue[] values = new NvmlFieldValue[1];
+            values[0].fieldId = NvmlFieldIdMemoryTemperature;
+
+            if (Software.OperatingSystem.IsUnix)
+            {
+                try
+                {
+                    if (nvmlDeviceGetFieldValues(nvmlDevice, 1, values) == NvmlReturn.Success && values[0].nvmlReturn == NvmlReturn.Success)
+                        return values[0].uiVal;
+                }
+                catch { }
+            }
+            else if (_windowsNvmlDeviceGetFieldValues != null)
+            {
+                try
+                {
+                    if (_windowsNvmlDeviceGetFieldValues(nvmlDevice, 1, values) == NvmlReturn.Success && values[0].nvmlReturn == NvmlReturn.Success)
+                        return values[0].uiVal;
+                }
+                catch { }
+            }
+        }
+
+        return null;
+    }
+
+    public static uint? NvmlDeviceGetClockInfo(NvmlDevice nvmlDevice, NvmlClockType clockType)
+    {
+        if (IsAvailable)
+        {
+            if (Software.OperatingSystem.IsUnix)
+            {
+                try
+                {
+                    if (nvmlDeviceGetClockInfo(nvmlDevice, clockType, out uint clock) == NvmlReturn.Success)
+                        return clock;
+                }
+                catch { }
+            }
+            else if (_windowsNvmlDeviceGetClockInfo != null)
+            {
+                try
+                {
+                    if (_windowsNvmlDeviceGetClockInfo(nvmlDevice, clockType, out uint clock) == NvmlReturn.Success)
+                        return clock;
+                }
+                catch { }
+            }
+        }
+
+        return null;
+    }
+
+    public static NvmlUtilization? NvmlDeviceGetUtilizationRates(NvmlDevice nvmlDevice)
+    {
+        if (IsAvailable)
+        {
+            if (Software.OperatingSystem.IsUnix)
+            {
+                try
+                {
+                    if (nvmlDeviceGetUtilizationRates(nvmlDevice, out NvmlUtilization util) == NvmlReturn.Success)
+                        return util;
+                }
+                catch { }
+            }
+            else if (_windowsNvmlDeviceGetUtilizationRates != null)
+            {
+                try
+                {
+                    if (_windowsNvmlDeviceGetUtilizationRates(nvmlDevice, out NvmlUtilization util) == NvmlReturn.Success)
+                        return util;
+                }
+                catch { }
+            }
+        }
+
+        return null;
+    }
+
+    public static NvmlMemory? NvmlDeviceGetMemoryInfo(NvmlDevice nvmlDevice)
+    {
+        if (IsAvailable)
+        {
+            if (Software.OperatingSystem.IsUnix)
+            {
+                try
+                {
+                    if (nvmlDeviceGetMemoryInfo(nvmlDevice, out NvmlMemory mem) == NvmlReturn.Success)
+                        return mem;
+                }
+                catch { }
+            }
+            else if (_windowsNvmlDeviceGetMemoryInfo != null)
+            {
+                try
+                {
+                    if (_windowsNvmlDeviceGetMemoryInfo(nvmlDevice, out NvmlMemory mem) == NvmlReturn.Success)
+                        return mem;
+                }
+                catch { }
+            }
+        }
+
+        return null;
+    }
+
+    public static uint? NvmlDeviceGetFanSpeed(NvmlDevice nvmlDevice)
+    {
+        if (IsAvailable)
+        {
+            if (Software.OperatingSystem.IsUnix)
+            {
+                try
+                {
+                    if (nvmlDeviceGetFanSpeed(nvmlDevice, out uint speed) == NvmlReturn.Success)
+                        return speed;
+                }
+                catch { }
+            }
+            else if (_windowsNvmlDeviceGetFanSpeed != null)
+            {
+                try
+                {
+                    if (_windowsNvmlDeviceGetFanSpeed(nvmlDevice, out uint speed) == NvmlReturn.Success)
+                        return speed;
+                }
+                catch { }
+            }
+        }
+
+        return null;
+    }
+
     [DllImport(LinuxDllName, EntryPoint = "nvmlInit_v2", ExactSpelling = true)]
     private static extern NvmlReturn nvmlInit();
 
@@ -440,11 +711,51 @@ internal static class NvidiaML
     [DllImport(LinuxDllName, EntryPoint = "nvmlDeviceGetPciInfo_v2")]
     private static extern NvmlReturn nvmlDeviceGetPciInfo(NvmlDevice device, ref NvmlPciInfo pci);
 
+    [DllImport(LinuxDllName, EntryPoint = "nvmlDeviceGetCount_v2", ExactSpelling = true)]
+    private static extern NvmlReturn nvmlDeviceGetCount(out uint count);
+
+    [DllImport(LinuxDllName, EntryPoint = "nvmlDeviceGetName", ExactSpelling = true, CharSet = CharSet.Ansi)]
+    private static extern NvmlReturn nvmlDeviceGetName(NvmlDevice device, StringBuilder name, uint length);
+
+    [DllImport(LinuxDllName, EntryPoint = "nvmlDeviceGetTemperature", ExactSpelling = true)]
+    private static extern NvmlReturn nvmlDeviceGetTemperature(NvmlDevice device, NvmlTemperatureSensor sensor, out uint temp);
+
+    [DllImport(LinuxDllName, EntryPoint = "nvmlDeviceGetFieldValues", ExactSpelling = true)]
+    private static extern NvmlReturn nvmlDeviceGetFieldValues(NvmlDevice device, int valuesCount, [In, Out] NvmlFieldValue[] values);
+
+    [DllImport(LinuxDllName, EntryPoint = "nvmlDeviceGetClockInfo", ExactSpelling = true)]
+    private static extern NvmlReturn nvmlDeviceGetClockInfo(NvmlDevice device, NvmlClockType clockType, out uint clock);
+
+    [DllImport(LinuxDllName, EntryPoint = "nvmlDeviceGetUtilizationRates", ExactSpelling = true)]
+    private static extern NvmlReturn nvmlDeviceGetUtilizationRates(NvmlDevice device, out NvmlUtilization utilization);
+
+    [DllImport(LinuxDllName, EntryPoint = "nvmlDeviceGetMemoryInfo", ExactSpelling = true)]
+    private static extern NvmlReturn nvmlDeviceGetMemoryInfo(NvmlDevice device, out NvmlMemory memory);
+
+    [DllImport(LinuxDllName, EntryPoint = "nvmlDeviceGetFanSpeed", ExactSpelling = true)]
+    private static extern NvmlReturn nvmlDeviceGetFanSpeed(NvmlDevice device, out uint speed);
+
     private delegate NvmlReturn WindowsNvmlDelegate();
+
+    private delegate NvmlReturn WindowsNvmlGetCountDelegate(out uint count);
 
     private delegate NvmlReturn WindowsNvmlGetHandleDelegate(int index, out NvmlDevice device);
 
     private delegate NvmlReturn WindowsNvmlGetHandleByPciBusIdDelegate([MarshalAs(UnmanagedType.LPStr)] string pciBusId, out NvmlDevice device);
+
+    private delegate NvmlReturn WindowsNvmlDeviceGetNameDelegate(NvmlDevice device, [MarshalAs(UnmanagedType.LPStr)] StringBuilder name, uint length);
+
+    private delegate NvmlReturn WindowsNvmlDeviceGetTemperatureDelegate(NvmlDevice device, NvmlTemperatureSensor sensor, out uint temp);
+
+    private delegate NvmlReturn WindowsNvmlDeviceGetFieldValuesDelegate(NvmlDevice device, int valuesCount, [In, Out] NvmlFieldValue[] values);
+
+    private delegate NvmlReturn WindowsNvmlDeviceGetClockInfoDelegate(NvmlDevice device, NvmlClockType clockType, out uint clock);
+
+    private delegate NvmlReturn WindowsNvmlDeviceGetUtilizationRatesDelegate(NvmlDevice device, out NvmlUtilization utilization);
+
+    private delegate NvmlReturn WindowsNvmlDeviceGetMemoryInfoDelegate(NvmlDevice device, out NvmlMemory memory);
+
+    private delegate NvmlReturn WindowsNvmlDeviceGetFanSpeedDelegate(NvmlDevice device, out uint speed);
 
     private delegate NvmlReturn WindowsNvmlGetPowerUsageDelegate(NvmlDevice device, out int power);
 
@@ -456,6 +767,46 @@ internal static class NvidiaML
     public struct NvmlDevice
     {
         public IntPtr Handle;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct NvmlUtilization
+    {
+        public uint gpu;
+        public uint memory;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct NvmlMemory
+    {
+        public ulong total;
+        public ulong free;
+        public ulong used;
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 40)]
+    public struct NvmlFieldValue
+    {
+        [FieldOffset(0)]
+        public uint fieldId;
+
+        [FieldOffset(4)]
+        public uint scopeId;
+
+        [FieldOffset(8)]
+        public long timestamp;
+
+        [FieldOffset(16)]
+        public long latencyUsec;
+
+        [FieldOffset(24)]
+        public int valueType;
+
+        [FieldOffset(28)]
+        public NvmlReturn nvmlReturn;
+
+        [FieldOffset(32)]
+        public uint uiVal;
     }
 
     [StructLayout(LayoutKind.Sequential)]

@@ -18,6 +18,7 @@ namespace LibreHardwareMonitor.Hardware.Gpu;
 internal class NvidiaGroup : IGroup, IHardwareChanged
 {
     private readonly Dictionary<NvApi.NvPhysicalGpuHandle, NvidiaGpu> _hardwareByHandle = new();
+    private readonly Dictionary<string, NvidiaMlGpu> _nvmlHardwareByBusId = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<Hardware> _hardware = [];
     private readonly StringBuilder _report = new();
     private readonly ISettings _settings;
@@ -26,6 +27,7 @@ internal class NvidiaGroup : IGroup, IHardwareChanged
     private bool _disposed;
     private Task _monitorTask;
     private bool _nvidiaWasAvailable;
+    private bool _nvmlReportLogged;
 
     public NvidiaGroup(ISettings settings)
     {
@@ -79,6 +81,7 @@ internal class NvidiaGroup : IGroup, IHardwareChanged
 
         _hardware.Clear();
         _hardwareByHandle.Clear();
+        _nvmlHardwareByBusId.Clear();
 
         foreach (Hardware gpu in hardwareToClose)
             gpu.Close();
@@ -124,69 +127,83 @@ internal class NvidiaGroup : IGroup, IHardwareChanged
             return;
         }
 
-        bool isAvailable = TryEnumerateGpus(out NvApi.NvPhysicalGpuHandle[] handles, out int count);
+        bool nvApiAvailable = TryEnumerateGpus(out NvApi.NvPhysicalGpuHandle[] handles, out int count);
+        List<Hardware> removed = [];
 
-        if (!isAvailable)
+        if (!nvApiAvailable)
         {
-            if (_nvidiaWasAvailable)
+            if (_hardwareByHandle.Count > 0)
             {
-                NvidiaML.Close();
+                foreach (NvidiaGpu gpu in _hardwareByHandle.Values)
+                {
+                    _hardware.Remove(gpu);
+                    removed.Add(gpu);
+                }
+
+                _hardwareByHandle.Clear();
             }
 
             _nvidiaWasAvailable = false;
-            RemoveAllHardware(raiseEvents);
+        }
+        else
+        {
+            // Driver was unavailable and came back: force NVML re-init
+            if (!_nvidiaWasAvailable)
+            {
+                if (_nvmlHardwareByBusId.Count == 0)
+                    NvidiaML.Close();
 
-            return;
+                if (NvApi.NvAPI_GetInterfaceVersionString(out string version) == NvApi.NvStatus.OK)
+                {
+                    _report.Append("Version: ");
+                    _report.AppendLine(version);
+                }
+
+                _report.Append("Number of GPUs: ");
+                _report.AppendLine(count.ToString(CultureInfo.InvariantCulture));
+                _report.AppendLine();
+            }
+
+            _nvidiaWasAvailable = true;
+
+            IDictionary<NvApi.NvPhysicalGpuHandle, NvApi.NvDisplayHandle> displayHandles = GetDisplayHandles();
+            HashSet<NvApi.NvPhysicalGpuHandle> currentSet = [.. handles.Take(count)];
+
+            foreach (KeyValuePair<NvApi.NvPhysicalGpuHandle, NvidiaGpu> pair in _hardwareByHandle.ToList())
+            {
+                if (!currentSet.Contains(pair.Key))
+                {
+                    _hardwareByHandle.Remove(pair.Key);
+                    _hardware.Remove(pair.Value);
+                    removed.Add(pair.Value);
+                }
+            }
+
+            for (int i = 0; i < count; ++i)
+            {
+                NvApi.NvPhysicalGpuHandle handle = handles[i];
+
+                if (_hardwareByHandle.ContainsKey(handle))
+                    continue;
+
+                displayHandles.TryGetValue(handle, out NvApi.NvDisplayHandle displayHandle);
+
+                NvidiaGpu gpu = new(i, handle, displayHandle, _settings);
+                _hardwareByHandle.Add(handle, gpu);
+                _hardware.Add(gpu);
+
+                if (raiseEvents)
+                    HardwareAdded?.Invoke(gpu);
+            }
         }
 
-        // Driver was unavailable and came back: force NVML re-init
-        if (!_nvidiaWasAvailable)
+        // Also discover NVML-only GPUs (such as Tesla / compute cards running in TCC mode)
+        // that NvAPI_EnumPhysicalGPUs does not report.
+        RefreshNvmlOnlyGpus(raiseEvents, removed);
+
+        if (!nvApiAvailable && _nvmlHardwareByBusId.Count == 0)
         {
             NvidiaML.Close();
-
-            if (NvApi.NvAPI_GetInterfaceVersionString(out string version) == NvApi.NvStatus.OK)
-            {
-                _report.Append("Version: ");
-                _report.AppendLine(version);
-            }
-
-            _report.Append("Number of GPUs: ");
-            _report.AppendLine(count.ToString(CultureInfo.InvariantCulture));
-            _report.AppendLine();
-        }
-
-        _nvidiaWasAvailable = true;
-
-        IDictionary<NvApi.NvPhysicalGpuHandle, NvApi.NvDisplayHandle> displayHandles = GetDisplayHandles();
-
-        HashSet<NvApi.NvPhysicalGpuHandle> currentSet = [.. handles.Take(count)];
-        List<Hardware> removed = [];
-
-        foreach (KeyValuePair<NvApi.NvPhysicalGpuHandle, NvidiaGpu> pair in _hardwareByHandle.ToList())
-        {
-            if (!currentSet.Contains(pair.Key))
-            {
-                _hardwareByHandle.Remove(pair.Key);
-                _hardware.Remove(pair.Value);
-                removed.Add(pair.Value);
-            }
-        }
-
-        for (int i = 0; i < count; ++i)
-        {
-            NvApi.NvPhysicalGpuHandle handle = handles[i];
-
-            if (_hardwareByHandle.ContainsKey(handle))
-                continue;
-
-            displayHandles.TryGetValue(handle, out NvApi.NvDisplayHandle displayHandle);
-
-            NvidiaGpu gpu = new(i, handle, displayHandle, _settings);
-            _hardwareByHandle.Add(handle, gpu);
-            _hardware.Add(gpu);
-
-            if (raiseEvents)
-                HardwareAdded?.Invoke(gpu);
         }
 
         foreach (Hardware gpu in removed)
@@ -198,24 +215,81 @@ internal class NvidiaGroup : IGroup, IHardwareChanged
         }
     }
 
-    private void RemoveAllHardware(bool raiseEvents)
+    private void RefreshNvmlOnlyGpus(bool raiseEvents, List<Hardware> removed)
     {
-        if (_hardware.Count == 0)
-            return;
-
-        List<Hardware> removed = _hardware.ToList();
-
-        _hardware.Clear();
-        _hardwareByHandle.Clear();
-
-        foreach (Hardware gpu in removed)
+        HashSet<uint> nvApiBuses = [];
+        foreach (NvidiaGpu gpu in _hardwareByHandle.Values)
         {
-            if (raiseEvents)
-            {
-                HardwareRemoved?.Invoke(gpu);
-            }
+            if (gpu.BusId.HasValue)
+                nvApiBuses.Add(gpu.BusId.Value);
+        }
 
-            gpu.Close();
+        List<(int Index, string Key, string Name, NvidiaML.NvmlPciInfo? PciInfo)> discovered = [];
+
+        lock (NvidiaML.SyncRoot)
+        {
+            if (NvidiaML.IsAvailable || NvidiaML.Initialize())
+            {
+                uint? nvmlCount = NvidiaML.NvmlDeviceGetCount();
+                if (nvmlCount is > 0)
+                {
+                    for (int i = 0; i < (int)nvmlCount.Value; i++)
+                    {
+                        NvidiaML.NvmlDevice? dev = NvidiaML.NvmlDeviceGetHandleByIndex(i);
+                        if (!dev.HasValue)
+                            continue;
+
+                        NvidiaML.NvmlPciInfo? pciInfo = NvidiaML.NvmlDeviceGetPciInfo(dev.Value);
+                        if (pciInfo is { } pci && nvApiBuses.Contains(pci.bus))
+                            continue;
+
+                        string key = !string.IsNullOrEmpty(pciInfo?.busId)
+                            ? pciInfo.Value.busId
+                            : $"nvml-{i.ToString(CultureInfo.InvariantCulture)}";
+
+                        string name = NvidiaML.NvmlDeviceGetName(dev.Value);
+                        discovered.Add((i, key, name, pciInfo));
+                    }
+                }
+            }
+        }
+
+        if (discovered.Count > 0 && !_nvmlReportLogged)
+        {
+            _nvmlReportLogged = true;
+            _report.Append("NVML-only GPUs (e.g. TCC): ");
+            _report.AppendLine(discovered.Count.ToString(CultureInfo.InvariantCulture));
+            _report.AppendLine();
+        }
+
+        HashSet<string> currentKeys = [.. discovered.Select(d => d.Key)];
+
+        foreach (KeyValuePair<string, NvidiaMlGpu> pair in _nvmlHardwareByBusId.ToList())
+        {
+            if (!currentKeys.Contains(pair.Key))
+            {
+                _nvmlHardwareByBusId.Remove(pair.Key);
+                _hardware.Remove(pair.Value);
+                removed.Add(pair.Value);
+            }
+        }
+
+        int nextAdapterIndex = _hardwareByHandle.Count;
+        foreach ((int index, string key, string name, NvidiaML.NvmlPciInfo? pciInfo) in discovered)
+        {
+            if (_nvmlHardwareByBusId.ContainsKey(key))
+                continue;
+
+            int adapterIndex = nextAdapterIndex++;
+            while (_hardware.Any(h => h.Identifier.ToString().Equals($"/gpu-nvidia/{adapterIndex.ToString(CultureInfo.InvariantCulture)}", StringComparison.OrdinalIgnoreCase)))
+                adapterIndex++;
+
+            NvidiaMlGpu gpu = new(adapterIndex, index, name, pciInfo, _settings);
+            _nvmlHardwareByBusId.Add(key, gpu);
+            _hardware.Add(gpu);
+
+            if (raiseEvents)
+                HardwareAdded?.Invoke(gpu);
         }
     }
 

@@ -617,6 +617,8 @@ internal sealed class NvidiaGpu : GenericGpu
         get { return HardwareType.GpuNvidia; }
     }
 
+    internal uint? BusId => _busIdKnown ? _busId : null;
+
     public override void Update()
     {
         try
