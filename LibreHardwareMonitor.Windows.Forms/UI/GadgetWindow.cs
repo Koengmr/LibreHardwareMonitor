@@ -18,6 +18,7 @@ public sealed class GadgetWindow : NativeWindow, IDisposable
 {
     private bool _visible;
     private bool _alwaysOnTop;
+    private bool _lockPositionAndSize;
     private byte _opacity = 255;
     private Point _location = new Point(100, 100);
     private Size _size = new Size(130, 84);
@@ -304,8 +305,38 @@ public sealed class GadgetWindow : NativeWindow, IDisposable
         }
     }
 
-    // if locked, the window can not be moved or resized
-    public bool LockPositionAndSize { get; set; }
+    // if locked, the window can not be moved or resized and is click-through
+    public bool LockPositionAndSize
+    {
+        get
+        {
+            return _lockPositionAndSize;
+        }
+        set
+        {
+            if (_lockPositionAndSize != value)
+            {
+                _lockPositionAndSize = value;
+                UpdateClickThrough();
+            }
+        }
+    }
+
+    private void UpdateClickThrough()
+    {
+        if (Handle == IntPtr.Zero)
+            return;
+
+        int exStyle = NativeMethods.GetWindowLong(Handle, GWL_EXSTYLE);
+        if (_lockPositionAndSize)
+            exStyle |= WS_EX_TRANSPARENT;
+        else
+            exStyle &= ~WS_EX_TRANSPARENT;
+
+        NativeMethods.SetWindowLong(Handle, GWL_EXSTYLE, exStyle);
+        NativeMethods.SetWindowPos(Handle, IntPtr.Zero, 0, 0, 0, 0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSENDCHANGING | SWP_FRAMECHANGED);
+    }
 
     public bool AlwaysOnTop
     {
@@ -416,6 +447,8 @@ public sealed class GadgetWindow : NativeWindow, IDisposable
 
     public const int WS_EX_LAYERED = 0x00080000;
     public const int WS_EX_TOOLWINDOW = 0x00000080;
+    public const int WS_EX_TRANSPARENT = 0x00000020;
+    public const int GWL_EXSTYLE = -20;
 
     public const uint SWP_NOSIZE = 0x0001;
     public const uint SWP_NOMOVE = 0x0002;
@@ -517,6 +550,12 @@ public sealed class GadgetWindow : NativeWindow, IDisposable
 
         [DllImport(USER, CallingConvention = CallingConvention.Winapi)]
         public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+
+        [DllImport(USER, CallingConvention = CallingConvention.Winapi)]
+        public static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+
+        [DllImport(USER, CallingConvention = CallingConvention.Winapi)]
+        public static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
 
         [DllImport(USER, CallingConvention = CallingConvention.Winapi)]
         public static extern bool TrackPopupMenuEx(IntPtr hMenu, uint uFlags, int x, int y, IntPtr hWnd, IntPtr tpmParams);

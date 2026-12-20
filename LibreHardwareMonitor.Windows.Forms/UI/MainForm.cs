@@ -159,6 +159,7 @@ public sealed partial class MainForm : Form
             treeView.BorderStyle = BorderStyle.Fixed3D;
             _plotPanel.BorderStyle = BorderStyle.Fixed3D;
             gadgetMenuItem.Visible = false;
+            lockGadgetMenuItem.Visible = false;
             minCloseMenuItem.Visible = false;
             minTrayMenuItem.Visible = false;
             startMinMenuItem.Visible = false;
@@ -169,6 +170,22 @@ public sealed partial class MainForm : Form
             treeView.RowHeight = Math.Max(treeView.Font.Height + 1, 18);
             _gadget = new SensorGadget(_computer, _settings, _unitManager);
             _gadget.HideShowCommand += HideShowClick;
+
+            lockGadgetMenuItem.Checked = _gadget.IsLocked;
+            _systemTray.IsGadgetLocked = _gadget.IsLocked;
+            _gadget.LockChanged += delegate
+            {
+                lockGadgetMenuItem.Checked = _gadget.IsLocked;
+                _systemTray.IsGadgetLocked = _gadget.IsLocked;
+            };
+            lockGadgetMenuItem.Click += delegate
+            {
+                _gadget.IsLocked = !_gadget.IsLocked;
+            };
+            _systemTray.ToggleLockGadgetCommand += delegate
+            {
+                _gadget.IsLocked = !_gadget.IsLocked;
+            };
         }
 
         treeView.ShowNodeToolTips = true;

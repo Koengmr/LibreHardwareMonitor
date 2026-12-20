@@ -29,6 +29,7 @@ public class SensorNotifyIcon : IDisposable
     private readonly Pen _pen;
     private readonly Font _font;
     private readonly Font _smallFont;
+    private readonly ToolStripMenuItem _lockGadgetItem;
 
     public SensorNotifyIcon(SystemTray sensorSystemTray, ISensor sensor, PersistentSettings settings, UnitManager unitManager)
     {
@@ -50,6 +51,12 @@ public class SensorNotifyIcon : IDisposable
             sensorSystemTray.SendHideShowCommand();
         };
         contextMenuStrip.Items.Add(hideShowItem);
+        _lockGadgetItem = new ToolStripMenuItem("Lock Gadget") { Checked = sensorSystemTray.IsGadgetLocked };
+        _lockGadgetItem.Click += delegate
+        {
+            sensorSystemTray.SendToggleLockGadgetCommand();
+        };
+        contextMenuStrip.Items.Add(_lockGadgetItem);
         contextMenuStrip.Items.Add(new ToolStripSeparator());
         ToolStripItem removeItem = new ToolStripMenuItem("Remove Sensor");
         removeItem.Click += delegate
@@ -324,5 +331,10 @@ public class SensorNotifyIcon : IDisposable
 
         _notifyIcon.Text = text;
         _notifyIcon.Visible = true;
+    }
+
+    public void SetGadgetLocked(bool locked)
+    {
+        _lockGadgetItem.Checked = locked;
     }
 }

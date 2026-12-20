@@ -19,7 +19,9 @@ public class SystemTray : IDisposable
     private readonly UnitManager _unitManager;
     private readonly List<SensorNotifyIcon> _sensorList = new List<SensorNotifyIcon>();
     private bool _mainIconEnabled;
+    private bool _isGadgetLocked;
     private readonly NotifyIconAdv _mainIcon;
+    private readonly ToolStripMenuItem _lockGadgetItem;
 
     public SystemTray(IComputer computer, PersistentSettings settings, UnitManager unitManager)
     {
@@ -38,6 +40,12 @@ public class SystemTray : IDisposable
             SendHideShowCommand();
         };
         contextMenuStrip.Items.Add(hideShowItem);
+        _lockGadgetItem = new ToolStripMenuItem("Lock Gadget");
+        _lockGadgetItem.Click += delegate
+        {
+            SendToggleLockGadgetCommand();
+        };
+        contextMenuStrip.Items.Add(_lockGadgetItem);
         contextMenuStrip.Items.Add(new ToolStripSeparator());
         ToolStripItem exitItem = new ToolStripMenuItem("Exit");
         exitItem.Click += delegate
@@ -160,6 +168,25 @@ public class SystemTray : IDisposable
     public void SendExitCommand()
     {
         ExitCommand?.Invoke(this, null);
+    }
+
+    public event EventHandler ToggleLockGadgetCommand;
+
+    public void SendToggleLockGadgetCommand()
+    {
+        ToggleLockGadgetCommand?.Invoke(this, EventArgs.Empty);
+    }
+
+    public bool IsGadgetLocked
+    {
+        get => _isGadgetLocked;
+        set
+        {
+            _isGadgetLocked = value;
+            _lockGadgetItem.Checked = value;
+            foreach (SensorNotifyIcon icon in _sensorList)
+                icon.SetGadgetLocked(value);
+        }
     }
 
     private void UpdateMainIconVisibility()

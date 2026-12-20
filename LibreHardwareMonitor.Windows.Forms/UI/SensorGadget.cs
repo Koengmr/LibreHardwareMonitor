@@ -53,6 +53,7 @@ public class SensorGadget : Gadget
     private readonly IDictionary<IHardware, IList<ISensor>> _sensors = new SortedDictionary<IHardware, IList<ISensor>>(new HardwareComparer());
     private readonly PersistentSettings _settings;
     private readonly UserOption _hardwareNames;
+    private readonly UserOption _lockPositionAndSize;
 
     private Font _largeFont;
     private Font _smallFont;
@@ -269,10 +270,11 @@ public class SensorGadget : Gadget
         {
             AlwaysOnTop = alwaysOnTop.Value;
         };
-        UserOption lockPositionAndSize = new UserOption("sensorGadget.LockPositionAndSize", false, lockItem, settings);
-        lockPositionAndSize.Changed += delegate
+        _lockPositionAndSize = new UserOption("sensorGadget.LockPositionAndSize", false, lockItem, settings);
+        _lockPositionAndSize.Changed += delegate
         {
-            LockPositionAndSize = lockPositionAndSize.Value;
+            LockPositionAndSize = _lockPositionAndSize.Value;
+            LockChanged?.Invoke(this, EventArgs.Empty);
         };
 
         hideShowItem.Click += delegate
@@ -282,7 +284,7 @@ public class SensorGadget : Gadget
 
         HitTest += delegate (object sender, HitTestEventArgs e)
         {
-            if (lockPositionAndSize.Value)
+            if (_lockPositionAndSize.Value)
                 return;
 
             if (e.Location.X < LeftBorder)
@@ -479,6 +481,14 @@ public class SensorGadget : Gadget
     }
 
     public event EventHandler HideShowCommand;
+
+    public event EventHandler LockChanged;
+
+    public bool IsLocked
+    {
+        get => _lockPositionAndSize.Value;
+        set => _lockPositionAndSize.Value = value;
+    }
 
     public void SendHideShowCommand()
     {
