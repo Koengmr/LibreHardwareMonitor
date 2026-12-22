@@ -257,8 +257,16 @@ public sealed class GadgetWindow : NativeWindow, IDisposable
         Point pointSource = Point.Empty;
         BlendFunction blend = CreateBlendFunction();
         NativeMethods.UpdateLayeredWindow(Handle, IntPtr.Zero, IntPtr.Zero, ref _size, _handleBitmapDC, ref pointSource, 0, ref blend, ULW_ALPHA);
-        // make sure the window is at the right location
-        NativeMethods.SetWindowPos(Handle, IntPtr.Zero, _location.X, _location.Y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOSENDCHANGING);
+        // make sure the window is at the right location and remains topmost when enabled
+        bool reassertTopMost = _alwaysOnTop && ContextMenuStrip?.Visible != true;
+        NativeMethods.SetWindowPos(
+            Handle,
+            reassertTopMost ? HWND_TOPMOST : IntPtr.Zero,
+            _location.X,
+            _location.Y,
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOACTIVATE | (reassertTopMost ? 0u : SWP_NOZORDER) | SWP_NOSENDCHANGING);
     }
 
     public byte Opacity
@@ -289,7 +297,15 @@ public sealed class GadgetWindow : NativeWindow, IDisposable
             if (_visible != value)
             {
                 _visible = value;
-                NativeMethods.SetWindowPos(Handle, IntPtr.Zero, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER | (value ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
+                bool applyTopMost = value && _alwaysOnTop;
+                NativeMethods.SetWindowPos(
+                    Handle,
+                    applyTopMost ? HWND_TOPMOST : IntPtr.Zero,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | (applyTopMost ? 0u : SWP_NOZORDER) | (value ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
 
                 if (value)
                 {
